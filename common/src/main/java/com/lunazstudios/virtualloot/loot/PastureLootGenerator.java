@@ -5,20 +5,34 @@ import com.cobblemon.mod.common.api.drop.DropTable;
 import com.cobblemon.mod.common.api.drop.ItemDropEntry;
 import com.cobblemon.mod.common.block.entity.PokemonPastureBlockEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
+import com.google.gson.JsonElement;
 import com.lunazstudios.virtualloot.config.PastureLootConfig;
 import com.lunazstudios.virtualloot.integration.VirtualPastureInventory;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.TypedDataComponent;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
+import java.lang.reflect.Method;
 import java.util.List;
 
 public final class PastureLootGenerator {
+    private static final Method DROP_GET_COMPONENTS_METHOD = resolveGetComponentsMethod();
+
     private PastureLootGenerator() {
+    }
+
+    private static Method resolveGetComponentsMethod() {
+        try {
+            return ItemDropEntry.class.getMethod("getComponents");
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
     }
 
     public static void tick(Level world, BlockPos pos, PokemonPastureBlockEntity pasture) {
@@ -79,12 +93,39 @@ public final class PastureLootGenerator {
         }
 
         ItemStack stack = new ItemStack(item, count);
-        if (drop.getComponents() != null) {
-            DataComponentPatch.Builder builder = DataComponentPatch.builder();
-            drop.getComponents().forEach(builder::set);
-            stack.applyComponentsAndValidate(builder.build());
-        }
+        applyDropComponents(world, drop, stack);
         return stack;
+    }
+
+    /**
+     * Applies drop data components across both Cobblemon 1.7.x (DataComponentMap)
+     * and Cobblemon 1.8.x+ (JsonElement) without binding bytecode to either return type.
+     */
+    private static void applyDropComponents(ServerLevel world, ItemDropEntry drop, ItemStack stack) {
+        if (DROP_GET_COMPONENTS_METHOD == null) {
+            return;
+        }
+        try {
+            Object rawComponents = DROP_GET_COMPONENTS_METHOD.invoke(drop);
+            if (rawComponents == null) {
+                return;
+            }
+            if (rawComponents instanceof JsonElement jsonElement) {
+                DataComponentPatch.CODEC
+                        .parse(world.registryAccess().createSerializationContext(JsonOps.INSTANCE), jsonElement)
+                        .result()
+                        .ifPresent(stack::applyComponentsAndValidate);
+            } else if (rawComponents instanceof Iterable<?> iterable) {
+                DataComponentPatch.Builder builder = DataComponentPatch.builder();
+                for (Object entry : iterable) {
+                    if (entry instanceof TypedDataComponent<?> typed) {
+                        builder.set(typed);
+                    }
+                }
+                stack.applyComponentsAndValidate(builder.build());
+            }
+        } catch (ReflectiveOperationException ignored) {
+        }
     }
 
     private static int quantity(ServerLevel world, ItemDropEntry drop) {
