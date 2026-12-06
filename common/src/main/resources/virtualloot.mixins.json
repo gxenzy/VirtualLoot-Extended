@@ -15,7 +15,8 @@
     "BlockEntityTypeMixin",
     "PokemonPastureBlockEntityMixin",
     "cobbreeding.VirtualPastureBlockCobbreedingMixin",
-    "cobbreeding.StateHolderPastureSafetyMixin"
+    "cobbreeding.StateHolderPastureSafetyMixin",
+    "PCLinkManagerPastureSortMixin"
   ],
   "injectors": {
     "defaultRequire": 1
